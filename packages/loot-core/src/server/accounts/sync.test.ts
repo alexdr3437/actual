@@ -1007,10 +1007,10 @@ describe('Account sync', () => {
         date: '2026-11-11',
         amount: -1595,
         payee_name: 'Nations Fresh Foods',
-        notes: 'receipt: nations.pdf',
+        notes: '#receipt',
         subtransactions: [
-          { amount: -1050, category: food, notes: 'BANANAS' },
-          { amount: -545, category: toiletries, notes: 'SOAP' },
+          { amount: -1050, category: food, notes: null },
+          { amount: -545, category: toiletries, notes: null },
         ],
       };
     }
@@ -1059,7 +1059,7 @@ describe('Account sync', () => {
           date: 20261112,
           payee_name: 'Nations Fresh Foo #12',
           category: null,
-          notes: 'receipt: nations.pdf',
+          notes: '#receipt',
           is_parent: 1,
           is_child: 0,
           imported_id: 'bank-1',
@@ -1070,7 +1070,7 @@ describe('Account sync', () => {
           date: 20261112,
           payee_name: 'Nations Fresh Foo #12',
           category: food,
-          notes: 'BANANAS',
+          notes: null,
           is_parent: 0,
           is_child: 1,
           imported_id: null,
@@ -1081,7 +1081,7 @@ describe('Account sync', () => {
           date: 20261112,
           payee_name: 'Nations Fresh Foo #12',
           category: toiletries,
-          notes: 'SOAP',
+          notes: null,
           is_parent: 0,
           is_child: 1,
           imported_id: null,
@@ -1185,6 +1185,68 @@ describe('Account sync', () => {
         }),
       ]);
       expect(await getAllTransactions()).toEqual(before);
+    });
+
+    function oneCategoryReceipt(food: string) {
+      return {
+        date: '2026-11-11',
+        amount: -1595,
+        payee_name: 'Nations Fresh Foods',
+        notes: '#receipt',
+        subtransactions: [{ amount: -1595, category: food, notes: null }],
+      };
+    }
+
+    test('with one category set the category instead of splitting', async () => {
+      const { id, food } = await prepareReceipts();
+      await reconcileTransactions(id, [
+        {
+          date: '2026-11-12',
+          amount: -1595,
+          payee_name: 'NATIONS FRESH FOO #12',
+          imported_id: 'bank-1',
+          notes: 'groceries',
+        },
+      ]);
+
+      const { added, updated } = await reconcileTransactions(id, [
+        oneCategoryReceipt(food),
+      ]);
+
+      expect(added).toEqual([]);
+      expect(updated).toHaveLength(1);
+      expect(describeTransactions(await getAllTransactions())).toEqual([
+        {
+          amount: -1595,
+          date: 20261112,
+          payee_name: 'Nations Fresh Foo #12',
+          category: food,
+          notes: 'groceries #receipt',
+          is_parent: 0,
+          is_child: 0,
+          imported_id: 'bank-1',
+          imported_payee: 'Nations Fresh Foo #12',
+        },
+      ]);
+
+      // Importing it again changes nothing
+      const again = await reconcileTransactions(id, [oneCategoryReceipt(food)]);
+      expect(again.added).toEqual([]);
+      expect(again.updated).toEqual([]);
+    });
+
+    test('with one category are added unsplit when nothing matches', async () => {
+      const { id, food } = await prepareReceipts();
+
+      const { added } = await reconcileTransactions(id, [
+        oneCategoryReceipt(food),
+      ]);
+
+      expect(added).toHaveLength(1);
+      const [transaction] = await getAllTransactions();
+      expect(transaction.category).toBe(food);
+      expect(transaction.is_parent).toBe(0);
+      expect(transaction.notes).toBe('#receipt');
     });
   });
 });

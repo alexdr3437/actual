@@ -58,10 +58,25 @@ function makeSplitTransaction(trans, subtransactions) {
 }
 
 /**
- * Whether imported split lines can be added to a matched transaction: it is
- * not split already, not part of a split, and the lines add up to it.
+ * Adds imported notes (a receipt's `#receipt` tag) after a transaction's own
+ * notes, unless they are there already.
  */
-function canSplitExisting(
+function appendNotes(existing: string | null, imported: string | null) {
+  if (!imported) {
+    return existing || null;
+  }
+  if (!existing) {
+    return imported;
+  }
+  return existing.includes(imported) ? existing : `${existing} ${imported}`;
+}
+
+/**
+ * Whether imported split lines (a receipt) can be applied to a matched
+ * transaction: it is not split already, not part of a split, and the lines
+ * add up to it.
+ */
+function canApplyReceipt(
   match: Pick<db.DbViewTransaction, 'is_parent' | 'parent_id' | 'amount'>,
   subtransactions: Array<{ amount: number }> | null,
 ) {
@@ -723,33 +738,49 @@ export async function reconcileTransactions(
       };
 
       // An import with split lines (a receipt) that matches a plain
-      // transaction splits that transaction into the lines. The existing
-      // transaction keeps its bank data: imported id, imported payee, date.
-      if (canSplitExisting(match, fileSubtransactions)) {
+      // transaction gives that transaction the receipt's categories: one
+      // line sets its category, several split it. The existing transaction
+      // keeps its bank data: imported id, imported payee, date.
+      if (canApplyReceipt(match, fileSubtransactions)) {
         const parent = {
           ...existing,
           account: acctId,
           payee: existing.payee || trans.payee || null,
-          notes: existing.notes || trans.notes || null,
+          notes: appendNotes(existing.notes, trans.notes),
           cleared: existing.cleared || trans.cleared || false,
         };
-        const [, ...children] = makeSplitTransaction(
-          parent,
-          fileSubtransactions.map(sub => ({
-            ...sub,
-            category: sub.category ?? null,
-          })),
-        );
 
-        updated.push({
-          id: existing.id,
-          is_parent: true,
-          category: null,
-          payee: parent.payee,
-          notes: parent.notes,
-          cleared: parent.cleared,
-        });
-        added.push(...children);
+        if (fileSubtransactions.length === 1) {
+          const updates = {
+            category: fileSubtransactions[0].category ?? null,
+            payee: parent.payee,
+            notes: parent.notes,
+            cleared: parent.cleared,
+          };
+          // Importing the same receipt again changes nothing
+          if (!hasFieldsChanged(existing, updates, Object.keys(updates))) {
+            updatedPreview.push({ transaction: trans, ignored: true });
+            continue;
+          }
+          updated.push({ id: existing.id, ...updates });
+        } else {
+          const [, ...children] = makeSplitTransaction(
+            parent,
+            fileSubtransactions.map(sub => ({
+              ...sub,
+              category: sub.category ?? null,
+            })),
+          );
+          updated.push({
+            id: existing.id,
+            is_parent: true,
+            category: null,
+            payee: parent.payee,
+            notes: parent.notes,
+            cleared: parent.cleared,
+          });
+          added.push(...children);
+        }
 
         if (!existingPayeeMap.has(existing.payee)) {
           const payee = await db.getPayee(existing.payee);
@@ -848,7 +879,17 @@ export async function reconcileTransactions(
         cleared: trans.cleared ?? defaultCleared,
       };
 
-      if (subtransactions && subtransactions.length > 0) {
+      if (
+        !trans.subtransactions &&
+        fileSubtransactions &&
+        fileSubtransactions.length === 1
+      ) {
+        // A receipt with one category is not split
+        added.push({
+          ...finalTransaction,
+          category: fileSubtransactions[0].category ?? null,
+        });
+      } else if (subtransactions && subtransactions.length > 0) {
         added.push(...makeSplitTransaction(finalTransaction, subtransactions));
       } else {
         added.push(finalTransaction);

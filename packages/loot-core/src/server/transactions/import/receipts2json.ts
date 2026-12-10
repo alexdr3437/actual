@@ -1,7 +1,8 @@
 import { integerToAmount } from '#shared/util';
 
 /**
- * Receipts exported by receipt-ingest, imported as split transactions.
+ * Receipts exported by receipt-ingest, imported as transactions split by
+ * category.
  *
  * The file is JSON:
  *
@@ -12,7 +13,7 @@ import { integerToAmount } from '#shared/util';
  *       "date": "2026-11-11",            // YYYY-MM-DD
  *       "payee": "Nations Fresh Foods",
  *       "amount": -1595,                 // cents, negative for spending
- *       "notes": "receipt: nations.pdf", // optional
+ *       "notes": "#receipt",             // optional
  *       "lines": [                       // must add up to amount
  *         { "amount": -1050, "category": "Food", "notes": "BANANAS" },
  *         { "amount": -545, "category": "Toiletries", "notes": "SOAP" }
@@ -20,8 +21,11 @@ import { integerToAmount } from '#shared/util';
  *     }]
  *   }
  *
- * Categories are matched to the budget's categories by name in the import
- * dialog.
+ * Lines are added up per category: a receipt becomes one split line per
+ * category, and line notes (the items) are not imported. A receipt with a
+ * single category has a single line, which is imported as that category
+ * rather than as a split. Categories are matched to the budget's categories
+ * by name in the import dialog.
  */
 export const RECEIPTS_FORMAT = 'receipt-ingest';
 
@@ -89,20 +93,19 @@ function parseReceipt(receipt: unknown, index: number): ReceiptTransaction {
     throw new Error(`${label} has no lines.`);
   }
 
-  const subtransactions = lines.map((line: unknown, lineIndex: number) => {
-    const lineLabel = `${label}, line ${lineIndex + 1}`;
+  // Cents per category, in the order the categories first appear
+  const byCategory = new Map<string | null, number>();
+  lines.forEach((line: unknown, lineIndex: number) => {
     if (!isRecord(line) || !isCents(line.amount)) {
-      throw new Error(`${lineLabel} has no amount in whole cents.`);
+      throw new Error(
+        `${label}, line ${lineIndex + 1} has no amount in whole cents.`,
+      );
     }
-    return {
-      cents: line.amount,
-      amount: integerToAmount(line.amount),
-      category: optionalString(line.category),
-      notes: optionalString(line.notes),
-    };
+    const category = optionalString(line.category);
+    byCategory.set(category, (byCategory.get(category) ?? 0) + line.amount);
   });
 
-  const total = subtransactions.reduce((sum, line) => sum + line.cents, 0);
+  const total = [...byCategory.values()].reduce((sum, cents) => sum + cents, 0);
   if (total !== amount) {
     throw new Error(
       `${label}: the lines add up to ${integerToAmount(total)}, not ${integerToAmount(amount)}.`,
@@ -115,7 +118,11 @@ function parseReceipt(receipt: unknown, index: number): ReceiptTransaction {
     payee_name: payee.trim(),
     imported_payee: payee.trim(),
     notes: optionalString(notes),
-    subtransactions: subtransactions.map(({ cents: _cents, ...line }) => line),
+    subtransactions: [...byCategory].map(([category, cents]) => ({
+      amount: integerToAmount(cents),
+      category,
+      notes: null,
+    })),
   };
 }
 

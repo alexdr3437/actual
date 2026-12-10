@@ -13,7 +13,7 @@ const nations = {
   date: '2026-11-11',
   payee: ' Nations Fresh Foods ',
   amount: -1595,
-  notes: 'receipt: nations.pdf',
+  notes: '#receipt',
   lines: [
     { amount: -1050, category: 'Food', notes: 'BANANAS' },
     { amount: -545, category: 'Toiletries', notes: 'SOAP' },
@@ -28,12 +28,34 @@ describe('receipts2json', () => {
         date: '2026-11-11',
         payee_name: 'Nations Fresh Foods',
         imported_payee: 'Nations Fresh Foods',
-        notes: 'receipt: nations.pdf',
+        notes: '#receipt',
         subtransactions: [
-          { amount: -10.5, category: 'Food', notes: 'BANANAS' },
-          { amount: -5.45, category: 'Toiletries', notes: 'SOAP' },
+          { amount: -10.5, category: 'Food', notes: null },
+          { amount: -5.45, category: 'Toiletries', notes: null },
         ],
       },
+    ]);
+  });
+
+  it('adds the lines up per category, in the order they first appear', () => {
+    const [receipt] = receipts2json(
+      file([
+        {
+          ...nations,
+          amount: -1000,
+          lines: [
+            { amount: -100, category: 'Food', notes: 'A' },
+            { amount: -200, category: 'Toiletries', notes: 'B' },
+            { amount: -300, category: 'Food', notes: 'C' },
+            { amount: -400, notes: 'D' },
+          ],
+        },
+      ]),
+    );
+    expect(receipt.subtransactions).toEqual([
+      { amount: -4, category: 'Food', notes: null },
+      { amount: -2, category: 'Toiletries', notes: null },
+      { amount: -4, category: null, notes: null },
     ]);
   });
 
