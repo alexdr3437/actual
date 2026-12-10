@@ -12,6 +12,7 @@ describe('parseSidebarMenuItems', () => {
     expect(parseSidebarMenuItems(undefined)).toEqual([
       { id: 'budget', hidden: false },
       { id: 'reports', hidden: false },
+      { id: 'duplicates', hidden: false },
       { id: 'schedules', hidden: false },
       { id: 'payees', hidden: true },
       { id: 'tags', hidden: true },
@@ -31,6 +32,7 @@ describe('parseSidebarMenuItems', () => {
       { id: 'payees', hidden: false },
       { id: 'budget', hidden: false },
       { id: 'reports', hidden: false },
+      { id: 'duplicates', hidden: true },
       { id: 'schedules', hidden: true },
       { id: 'tags', hidden: true },
       { id: 'rules', hidden: false },
@@ -53,7 +55,7 @@ describe('parseSidebarMenuItems', () => {
     expect(items.filter(item => item.id === 'reports')).toEqual([
       { id: 'reports', hidden: false },
     ]);
-    expect(items).toHaveLength(7);
+    expect(items).toHaveLength(8);
   });
 
   it('inserts missing pages at their default position', () => {
@@ -66,6 +68,7 @@ describe('parseSidebarMenuItems', () => {
 
     expect(items.map(item => item.id)).toEqual([
       'reports',
+      'duplicates',
       'schedules',
       'budget',
       'payees',
@@ -112,7 +115,9 @@ describe('parseSidebarStartPage', () => {
 });
 
 describe('moveSidebarMenuItem', () => {
-  const items = getDefaultSidebarMenuItems().slice(0, 3);
+  const items = getDefaultSidebarMenuItems().filter(item =>
+    ['budget', 'reports', 'schedules'].includes(item.id),
+  );
 
   it('moves a page before the target', () => {
     expect(

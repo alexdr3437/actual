@@ -43,6 +43,8 @@ export type SyncedPrefs = Partial<
     | 'sidebar-menu-items'
     | 'sidebar-start-page'
     | 'sync-transfer-date'
+    // JSON array of transaction id pairs (`idA|idB`) marked as not duplicates
+    | 'duplicates-dismissed'
     // Number of minutes between automatic bank syncs. '0' (or unset) disables
     // automatic syncing.
     | 'bank-sync-interval'
