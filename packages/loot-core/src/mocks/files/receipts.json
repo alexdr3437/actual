@@ -1,0 +1,16 @@
+{
+  "format": "receipt-ingest",
+  "version": 1,
+  "receipts": [
+    {
+      "date": "2026-11-11",
+      "payee": "Nations Fresh Foods",
+      "amount": -1595,
+      "notes": "receipt: nations.pdf",
+      "lines": [
+        { "amount": -1050, "category": "Food", "notes": "BANANAS" },
+        { "amount": -545, "category": "Toiletries", "notes": "SOAP" }
+      ]
+    }
+  ]
+}

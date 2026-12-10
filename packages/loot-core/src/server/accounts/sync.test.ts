@@ -986,6 +986,207 @@ describe('Account sync', () => {
       expect(transactions[0].amount).toBe(-1239);
     },
   );
+
+  describe('receipts (imports with split lines)', () => {
+    async function prepareReceipts() {
+      const { id } = await prepareDatabase();
+      await db.insertCategoryGroup({ id: 'spending', name: 'Spending' });
+      const food = await db.insertCategory({
+        name: 'Food',
+        cat_group: 'spending',
+      });
+      const toiletries = await db.insertCategory({
+        name: 'Toiletries',
+        cat_group: 'spending',
+      });
+      return { id, food, toiletries };
+    }
+
+    function receipt(food: string, toiletries: string) {
+      return {
+        date: '2026-11-11',
+        amount: -1595,
+        payee_name: 'Nations Fresh Foods',
+        notes: 'receipt: nations.pdf',
+        subtransactions: [
+          { amount: -1050, category: food, notes: 'BANANAS' },
+          { amount: -545, category: toiletries, notes: 'SOAP' },
+        ],
+      };
+    }
+
+    function describeTransactions(
+      transactions: Awaited<ReturnType<typeof getAllTransactions>>,
+    ) {
+      return transactions.map(t => ({
+        amount: t.amount,
+        date: t.date,
+        payee_name: t.payee_name,
+        category: t.category,
+        notes: t.notes,
+        is_parent: t.is_parent,
+        is_child: t.is_child,
+        imported_id: t.imported_id,
+        imported_payee: t.imported_payee,
+      }));
+    }
+
+    test('split the bank transaction they match, keeping its bank data', async () => {
+      const { id, food, toiletries } = await prepareReceipts();
+      await reconcileTransactions(id, [
+        {
+          date: '2026-11-12',
+          amount: -1595,
+          payee_name: 'NATIONS FRESH FOO #12',
+          imported_id: 'bank-1',
+        },
+      ]);
+      const [bank] = await getAllTransactions();
+
+      const { added, updated } = await reconcileTransactions(id, [
+        receipt(food, toiletries),
+      ]);
+
+      expect(updated).toEqual([bank.id]);
+      expect(added).toHaveLength(2);
+      const transactions = await getAllTransactions();
+      expect(transactions.find(t => t.is_parent).id).toBe(bank.id);
+      expect(
+        describeTransactions(transactions).sort((a, b) => a.amount - b.amount),
+      ).toEqual([
+        {
+          amount: -1595,
+          date: 20261112,
+          payee_name: 'Nations Fresh Foo #12',
+          category: null,
+          notes: 'receipt: nations.pdf',
+          is_parent: 1,
+          is_child: 0,
+          imported_id: 'bank-1',
+          imported_payee: 'Nations Fresh Foo #12',
+        },
+        {
+          amount: -1050,
+          date: 20261112,
+          payee_name: 'Nations Fresh Foo #12',
+          category: food,
+          notes: 'BANANAS',
+          is_parent: 0,
+          is_child: 1,
+          imported_id: null,
+          imported_payee: null,
+        },
+        {
+          amount: -545,
+          date: 20261112,
+          payee_name: 'Nations Fresh Foo #12',
+          category: toiletries,
+          notes: 'SOAP',
+          is_parent: 0,
+          is_child: 1,
+          imported_id: null,
+          imported_payee: null,
+        },
+      ]);
+    });
+
+    test('replace the category of the bank transaction they split', async () => {
+      const { id, food, toiletries } = await prepareReceipts();
+      await reconcileTransactions(id, [
+        {
+          date: '2026-11-11',
+          amount: -1595,
+          payee_name: 'Nations',
+          category: food,
+        },
+      ]);
+
+      await reconcileTransactions(id, [receipt(food, toiletries)]);
+
+      const transactions = await getAllTransactions();
+      expect(transactions.find(t => t.is_parent).category).toBeNull();
+      expect(transactions.filter(t => t.is_child).map(t => t.category)).toEqual(
+        expect.arrayContaining([food, toiletries]),
+      );
+    });
+
+    test('are added as split transactions when nothing matches', async () => {
+      const { id, food, toiletries } = await prepareReceipts();
+
+      const { added } = await reconcileTransactions(id, [
+        receipt(food, toiletries),
+      ]);
+
+      expect(added).toHaveLength(3);
+      const transactions = await getAllTransactions();
+      expect(transactions.filter(t => t.is_parent)).toHaveLength(1);
+      expect(transactions.filter(t => t.is_child)).toHaveLength(2);
+    });
+
+    test('leave a transaction they already split alone when imported again', async () => {
+      const { id, food, toiletries } = await prepareReceipts();
+      await reconcileTransactions(id, [
+        {
+          date: '2026-11-12',
+          amount: -1595,
+          payee_name: 'NATIONS FRESH FOO #12',
+          imported_id: 'bank-1',
+        },
+      ]);
+      await reconcileTransactions(id, [receipt(food, toiletries)]);
+      const before = await getAllTransactions();
+
+      const { added, updated, updatedPreview } = await reconcileTransactions(
+        id,
+        [receipt(food, toiletries)],
+      );
+
+      expect(added).toEqual([]);
+      expect(updated).toEqual([]);
+      expect(updatedPreview).toEqual([
+        expect.objectContaining({ ignored: true }),
+      ]);
+      expect(await getAllTransactions()).toEqual(before);
+    });
+
+    test('do not split a reconciled transaction', async () => {
+      const { id, food, toiletries } = await prepareReceipts();
+      await reconcileTransactions(id, [
+        { date: '2026-11-11', amount: -1595, payee_name: 'Nations' },
+      ]);
+      const [bank] = await getAllTransactions();
+      await db.updateTransaction({ id: bank.id, reconciled: true });
+
+      const { added, updated } = await reconcileTransactions(id, [
+        receipt(food, toiletries),
+      ]);
+
+      expect(added).toEqual([]);
+      expect(updated).toEqual([]);
+      expect(await getAllTransactions()).toHaveLength(1);
+    });
+
+    test('preview the split without changing anything', async () => {
+      const { id, food, toiletries } = await prepareReceipts();
+      await reconcileTransactions(id, [
+        { date: '2026-11-11', amount: -1595, payee_name: 'Nations' },
+      ]);
+      const before = await getAllTransactions();
+
+      const { updatedPreview } = await reconcileTransactions(
+        id,
+        [receipt(food, toiletries)],
+        { isPreview: true },
+      );
+
+      expect(updatedPreview).toEqual([
+        expect.objectContaining({
+          existing: expect.objectContaining({ id: before[0].id }),
+        }),
+      ]);
+      expect(await getAllTransactions()).toEqual(before);
+    });
+  });
 });
 
 describe('SimpleFin batch sync', () => {

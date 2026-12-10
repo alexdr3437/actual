@@ -7,6 +7,8 @@ import { looselyParseAmount } from '#shared/util';
 
 import { ofx2json } from './ofx2json';
 import { qif2json } from './qif2json';
+import { receipts2json } from './receipts2json';
+import type { ReceiptTransaction } from './receipts2json';
 import { xmlCAMT2json } from './xmlcamt2json';
 
 /**
@@ -87,7 +89,7 @@ function decodeCsvBytes(bytes: Uint8Array, encoding = 'auto'): string {
 // CSV files return raw data that are not guaranteed to be StructuredTransactions
 type CsvTransaction = Record<string, string> | string[];
 
-type Transaction = StructuredTransaction | CsvTransaction;
+type Transaction = StructuredTransaction | CsvTransaction | ReceiptTransaction;
 
 type ParseError = { message: string; internal: string };
 export type ParseFileResult = {
@@ -127,6 +129,8 @@ export async function parseFile(
         return parseOFX(filepath, options);
       case '.xml':
         return parseCAMT(filepath, options);
+      case '.json':
+        return parseReceipts(filepath);
       default:
     }
   }
@@ -329,4 +333,17 @@ async function parseCAMT(
       };
     }),
   };
+}
+
+async function parseReceipts(filepath: string): Promise<ParseFileResult> {
+  const contents = await fs.readFile(filepath);
+
+  try {
+    return { errors: [], transactions: receipts2json(contents) };
+  } catch (err) {
+    return {
+      errors: [{ message: err.message, internal: err.stack }],
+      transactions: [],
+    };
+  }
 }

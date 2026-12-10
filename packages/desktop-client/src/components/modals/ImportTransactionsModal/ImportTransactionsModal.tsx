@@ -54,6 +54,7 @@ import {
   parseAmountFields,
   parseCategoryFields,
   parseDate,
+  parseSubtransactions,
   stripCsvImportTransaction,
 } from './utils';
 
@@ -300,7 +301,7 @@ export function ImportTransactionsModal({
       const previewTransactions = [];
       const inOutModeEnabled = isOfxFile(filetype) ? false : inOutMode;
       const getTransDate: (trans: ImportTransaction) => string | null =
-        isOfxFile(filetype)
+        isOfxFile(filetype) || isReceiptsFile(filetype)
           ? trans => trans.date ?? null
           : trans => parseDate(trans.date, parseDateFormat);
 
@@ -365,6 +366,7 @@ export function ImportTransactionsModal({
         previewTransactions.push({
           ...finalTransaction,
           category: category_id,
+          subtransactions: parseSubtransactions(trans, categories),
           date,
           amount: amountToInteger(amount),
           cleared: clearOnImport,
@@ -557,7 +559,7 @@ export function ImportTransactionsModal({
       filters: [
         {
           name: 'Financial Files',
-          extensions: ['qif', 'ofx', 'qfx', 'csv', 'tsv', 'xml'],
+          extensions: ['qif', 'ofx', 'qfx', 'csv', 'tsv', 'xml', 'json'],
         },
       ],
     });
@@ -661,10 +663,9 @@ export function ImportTransactionsModal({
 
       trans = fieldMappings ? applyFieldMappings(trans, fieldMappings) : trans;
 
-      const date =
-        isOfxFile(filetype) || isCamtFile(filetype)
-          ? trans.date
-          : parseDate(trans.date, parseDateFormat);
+      const date = isPreParsedFile(filetype)
+        ? trans.date
+        : parseDate(trans.date, parseDateFormat);
       if (date == null) {
         errorMessage = t(
           'Unable to parse date {{date}} with given date format',
@@ -722,6 +723,7 @@ export function ImportTransactionsModal({
       finalTransactions.push({
         ...finalTransaction,
         category: category_id,
+        subtransactions: parseSubtransactions(trans, categories),
         date,
         amount: amountToInteger(amount),
         cleared: clearOnImport,
@@ -735,7 +737,7 @@ export function ImportTransactionsModal({
       return;
     }
 
-    if (!isOfxFile(filetype) && !isCamtFile(filetype)) {
+    if (!isPreParsedFile(filetype)) {
       const key = `parse-date-${accountId}-${filetype}`;
       savePrefs({ [key]: parseDateFormat });
     }
@@ -814,7 +816,7 @@ export function ImportTransactionsModal({
 
   const onImportPreview = useEffectEvent(async () => {
     // Filter by start date before preview and deduplication
-    const isPreParsed = isOfxFile(filetype) || isCamtFile(filetype);
+    const isPreParsed = isPreParsedFile(filetype);
     const filteredTransactions = filterByStartDate(
       parsedTransactions,
       startDate,
@@ -1139,7 +1141,7 @@ export function ImportTransactionsModal({
             </CheckboxToggle>
           )}
 
-          {(isOfxFile(filetype) || isCamtFile(filetype)) && (
+          {isPreParsedFile(filetype) && (
             <CheckboxToggle
               id="form_dont_reconcile"
               checked={reconcile}
@@ -1149,7 +1151,7 @@ export function ImportTransactionsModal({
             </CheckboxToggle>
           )}
 
-          {(isOfxFile(filetype) || isCamtFile(filetype)) && reconcile && (
+          {isPreParsedFile(filetype) && reconcile && (
             <CheckboxToggle
               id="form_reimport_deleted"
               checked={reimportDeleted}
@@ -1453,4 +1455,16 @@ function isOfxFile(fileType: string) {
 
 function isCamtFile(fileType: string) {
   return fileType === 'xml';
+}
+
+// receipts exported by receipt-ingest
+function isReceiptsFile(fileType: string) {
+  return fileType === 'json';
+}
+
+/** Files whose dates are already YYYY-MM-DD, so there is no format to pick */
+function isPreParsedFile(fileType: string) {
+  return (
+    isOfxFile(fileType) || isCamtFile(fileType) || isReceiptsFile(fileType)
+  );
 }
