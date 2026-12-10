@@ -9,7 +9,7 @@ import {
   findDuplicates,
   planAutoMerges,
 } from './duplicates';
-import type { FindDuplicatesOptions } from './duplicates';
+import type { FindDuplicatesOptions, PayeeNames } from './duplicates';
 import { mergeTransactions } from './merge';
 
 function trans(
@@ -183,9 +183,60 @@ describe('planAutoMerges', () => {
   function stepIds(
     transactions: TransactionEntity[],
     dismissed: string[] = [],
+    payeeNames: PayeeNames = new Map(),
   ) {
-    return planAutoMerges(transactions, dismissed).map(step => step.ids);
+    return planAutoMerges(transactions, dismissed, payeeNames).map(
+      step => step.ids,
+    );
   }
+
+  it('treats payees whose names differ only in whitespace as the same', () => {
+    const names = new Map([
+      ['payee1', 'Tst-Cafe Sepoli  Cate'],
+      ['payee2', ' Tst-Cafe\tSepoli Cate '],
+      ['payee3', 'tst-cafe sepoli cate'],
+      ['payee4', 'Cafe Sepoli Cate'],
+    ]);
+    expect(
+      stepIds(
+        [
+          trans('a', '2026-01-01', { payee: 'payee1' }),
+          trans('b', '2026-01-01', { payee: 'payee2' }),
+        ],
+        [],
+        names,
+      ),
+    ).toEqual([['a', 'b']]);
+    // case and other characters still have to match
+    expect(
+      stepIds(
+        [
+          trans('a', '2026-01-01', { payee: 'payee1' }),
+          trans('c', '2026-01-01', { payee: 'payee3' }),
+          trans('d', '2026-01-01', { payee: 'payee4' }),
+        ],
+        [],
+        names,
+      ),
+    ).toEqual([]);
+  });
+
+  it('compares payees with no name by id', () => {
+    const names = new Map([
+      ['payee1', ''],
+      ['payee2', '  '],
+    ]);
+    expect(
+      stepIds(
+        [
+          trans('a', '2026-01-01', { payee: 'payee1' }),
+          trans('b', '2026-01-01', { payee: 'payee2' }),
+        ],
+        [],
+        names,
+      ),
+    ).toEqual([]);
+  });
 
   it('merges same date, payee and amount when nothing is lost', () => {
     expect(
@@ -306,5 +357,30 @@ describe('autoMergeDuplicates', () => {
       { amount: -100, notes: 'b' },
     ]);
     expect(await countAutoMerges({ dismissed: [] })).toBe(0);
+  });
+});
+
+describe('autoMergeDuplicates with duplicate payee records', () => {
+  beforeEach(global.emptyDatabase());
+  afterEach(global.emptyDatabase());
+
+  it('merges across payees whose names match after normalizing whitespace', async () => {
+    await db.insertAccount({ id: 'one', name: 'one' });
+    await db.insertPayee({ id: 'cafe1', name: 'Tst-Cafe Sepoli  Cate' });
+    await db.insertPayee({ id: 'cafe2', name: 'Tst-Cafe Sepoli Cate ' });
+    await db.insertPayee({ id: 'cafe3', name: 'Cafe Sepoli Cate' });
+    const base = { account: 'one', date: '2026-11-12', amount: -1695 };
+    await db.insertTransaction({ ...base, payee: 'cafe1' });
+    await db.insertTransaction({ ...base, payee: 'cafe2' });
+    await db.insertTransaction({ ...base, payee: 'cafe3' });
+
+    expect(await countAutoMerges({ dismissed: [] })).toBe(1);
+    expect(await autoMergeDuplicates({ dismissed: [] })).toEqual({ merged: 1 });
+
+    const rows = await db.all<{ payee: string }>(
+      'SELECT payee FROM v_transactions ORDER BY payee',
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.payee)).toContain('cafe3');
   });
 });

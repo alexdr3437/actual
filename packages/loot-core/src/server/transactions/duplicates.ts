@@ -202,15 +202,41 @@ function isCompatible(a: unknown, b: unknown): boolean {
   return isEmpty(a) || isEmpty(b) || a === b;
 }
 
+/** Payee id to payee name */
+export type PayeeNames = ReadonlyMap<string, string>;
+
+/** Trimmed, with every run of whitespace turned into one space */
+export function normalizePayeeName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * What auto-merge compares payees by: the normalized name, so two payee
+ * records named alike count as one; the id if the name is unknown or blank.
+ */
+function payeeKey(
+  payee: TransactionEntity['payee'],
+  payeeNames: PayeeNames,
+): string | null {
+  if (isEmpty(payee)) {
+    return null;
+  }
+  const name = normalizePayeeName(payeeNames.get(payee as string) ?? '');
+  return name ? `name:${name}` : `id:${payee}`;
+}
+
 /**
  * Strict test for merging without review: same account, date, amount and
- * payee, and merging `drop` into `keep` loses nothing. Splits, transfers and
- * reconciled transactions that would be removed are never auto-merged.
+ * payee (by normalized name), and merging `drop` into `keep` loses nothing.
+ * Splits, transfers and reconciled transactions that would be removed are
+ * never auto-merged.
  */
 export function isSafeAutoMerge(
   keep: TransactionEntity,
   drop: TransactionEntity,
+  payeeNames: PayeeNames,
 ): boolean {
+  const keepPayee = payeeKey(keep.payee, payeeNames);
   const isPlain = (trans: TransactionEntity) =>
     !trans.is_parent &&
     !trans.is_child &&
@@ -223,8 +249,8 @@ export function isSafeAutoMerge(
     keep.account === drop.account &&
     keep.amount === drop.amount &&
     keep.date === drop.date &&
-    !isEmpty(keep.payee) &&
-    keep.payee === drop.payee &&
+    keepPayee !== null &&
+    keepPayee === payeeKey(drop.payee, payeeNames) &&
     isPlain(keep) &&
     isPlain(drop) &&
     isCompatible(keep.category, drop.category) &&
@@ -244,23 +270,28 @@ export type AutoMergeStep = {
 
 /**
  * The merges {@link autoMergeDuplicates} would run, in order. Within each set
- * of same account, amount, date and payee, the kept transaction is carried
- * forward and each next one is merged in only if nothing would be lost
- * against the fields merged so far, and no pair involved was dismissed.
+ * of same account, amount, date and payee name, the kept transaction is
+ * carried forward and each next one is merged in only if nothing would be
+ * lost against the fields merged so far, and no pair involved was dismissed.
  */
 export function planAutoMerges(
   transactions: TransactionEntity[],
   dismissedKeys: string[],
+  payeeNames: PayeeNames,
 ): AutoMergeStep[] {
   const dismissed = new Set(dismissedKeys);
   const buckets = new Map<string, TransactionEntity[]>();
   for (const trans of transactions) {
-    if (isEmpty(trans.payee)) {
+    const payee = payeeKey(trans.payee, payeeNames);
+    if (payee === null) {
       continue;
     }
-    const key = [trans.account, trans.amount, trans.date, trans.payee].join(
-      ':',
-    );
+    const key = JSON.stringify([
+      trans.account,
+      trans.amount,
+      trans.date,
+      payee,
+    ]);
     const bucket = buckets.get(key);
     if (bucket) {
       bucket.push(trans);
@@ -283,7 +314,7 @@ export function planAutoMerges(
         continue;
       }
       const { keep, drop } = determineKeepDrop(kept, next);
-      if (!isSafeAutoMerge(keep, drop)) {
+      if (!isSafeAutoMerge(keep, drop, payeeNames)) {
         continue;
       }
       steps.push({ ids: [kept.id, next.id] });
@@ -309,12 +340,23 @@ async function loadTopLevelTransactions(): Promise<TransactionEntity[]> {
   return data as TransactionEntity[];
 }
 
+async function loadPayeeNames(): Promise<PayeeNames> {
+  const rows = await db.all<{ id: string; name: string | null }>(
+    'SELECT id, name FROM payees',
+  );
+  return new Map(rows.map(row => [row.id, row.name ?? '']));
+}
+
 export async function countAutoMerges({
   dismissed,
 }: {
   dismissed: string[];
 }): Promise<number> {
-  return planAutoMerges(await loadTopLevelTransactions(), dismissed).length;
+  const [transactions, payeeNames] = await Promise.all([
+    loadTopLevelTransactions(),
+    loadPayeeNames(),
+  ]);
+  return planAutoMerges(transactions, dismissed, payeeNames).length;
 }
 
 /** Runs every safe merge; registered as one undoable action */
@@ -323,12 +365,16 @@ export async function autoMergeDuplicates({
 }: {
   dismissed: string[];
 }): Promise<{ merged: number }> {
-  const steps = planAutoMerges(await loadTopLevelTransactions(), dismissed);
+  const [transactions, payeeNames] = await Promise.all([
+    loadTopLevelTransactions(),
+    loadPayeeNames(),
+  ]);
+  const steps = planAutoMerges(transactions, dismissed, payeeNames);
   let merged = 0;
   for (const { ids } of steps) {
     // Check again against the stored rows before each merge
     const [a, b] = await Promise.all(ids.map(id => db.getTransaction(id)));
-    if (!a || !b || !isSafeAutoMerge(...keepDropOf(a, b))) {
+    if (!a || !b || !isSafeAutoMerge(...keepDropOf(a, b), payeeNames)) {
       continue;
     }
     await mergeTransactions([{ id: a.id }, { id: b.id }]);

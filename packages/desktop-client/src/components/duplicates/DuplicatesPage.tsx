@@ -311,9 +311,9 @@ export function DuplicatesPage() {
                 <Trans count={autoMergeCount}>
                   Exact duplicates that can be merged automatically:{' '}
                   {{ count: autoMergeCount }}. These have the same account,
-                  date, payee and amount, no conflicting category, notes,
-                  schedule or bank data, and the removed one is never
-                  reconciled.
+                  date, payee name (ignoring extra spaces) and amount, no
+                  conflicting category, notes, schedule or bank data, and the
+                  removed one is never reconciled.
                 </Trans>
               )}
             </Text>
