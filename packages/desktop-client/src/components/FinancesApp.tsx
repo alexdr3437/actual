@@ -37,6 +37,7 @@ import { TransactionEdit } from './mobile/transactions/TransactionEdit';
 import { NotificationsPage } from './news/NotificationsPage';
 import { Notifications } from './Notifications';
 import { MobilePageHeaderProvider, MobilePageHeaderSlot } from './Page';
+import { ReceiptsPage } from './receipts/ReceiptsPage';
 import { Reports } from './reports';
 import { NarrowAlternate, WideComponent } from './responsive';
 import { useMultiuserEnabled } from './ServerContext';
@@ -288,6 +289,18 @@ export function FinancesApp() {
                           resetKeys={[location.pathname]}
                         >
                           <DuplicatesPage />
+                        </ErrorBoundary>
+                      }
+                    />
+
+                    <Route
+                      path="/receipts"
+                      element={
+                        <ErrorBoundary
+                          FallbackComponent={FeatureErrorFallback}
+                          resetKeys={[location.pathname]}
+                        >
+                          <ReceiptsPage />
                         </ErrorBoundary>
                       }
                     />

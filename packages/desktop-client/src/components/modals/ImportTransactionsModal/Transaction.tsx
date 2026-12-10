@@ -216,46 +216,18 @@ export function Transaction({
       <Field width="flex" title={transaction.notes}>
         {transaction.notes}
       </Field>
-      {transaction.subtransactions && !rawTransaction.isMatchedTransaction ? (
-        <Field
-          width="flex"
-          title={transaction.subtransactions
-            .map(line => {
-              let category = line.category ?? t('Uncategorized');
-              if (line.category && !categoryList.includes(line.category)) {
-                category = t('{{name}} (no such category)', {
-                  name: line.category,
-                });
-              }
-              const amount = amountToCurrency(Math.abs(line.amount));
-              return [category, amount, line.notes].filter(Boolean).join(' ');
-            })
-            .join('\n')}
-        >
-          {transaction.subtransactions
-            .map(line => {
-              const category =
-                line.category && categoryList.includes(line.category)
-                  ? line.category
-                  : '?';
-              return `${category} ${amountToCurrency(Math.abs(line.amount))}`;
-            })
-            .join(', ')}
-        </Field>
-      ) : (
-        <Field
-          width="flex"
-          title={
-            transaction.category && categoryList.includes(transaction.category)
-              ? transaction.category
-              : undefined
-          }
-        >
-          {transaction.category &&
-            categoryList.includes(transaction.category) &&
-            transaction.category}
-        </Field>
-      )}
+      <Field
+        width="flex"
+        title={
+          transaction.category && categoryList.includes(transaction.category)
+            ? transaction.category
+            : undefined
+        }
+      >
+        {transaction.category &&
+          categoryList.includes(transaction.category) &&
+          transaction.category}
+      </Field>
       {inOutMode && (
         <Field
           width={90}

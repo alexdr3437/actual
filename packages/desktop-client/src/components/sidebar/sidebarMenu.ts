@@ -2,6 +2,7 @@ export const SIDEBAR_MENU_ITEM_IDS = [
   'budget',
   'reports',
   'duplicates',
+  'receipts',
   'schedules',
   'payees',
   'tags',

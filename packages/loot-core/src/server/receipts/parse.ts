@@ -1,8 +1,5 @@
-import { integerToAmount } from '#shared/util';
-
 /**
- * Receipts exported by receipt-ingest, imported as transactions split by
- * category.
+ * Reads a receipts file exported by receipt-ingest (`receipt-ingest export`).
  *
  * The file is JSON:
  *
@@ -10,6 +7,7 @@ import { integerToAmount } from '#shared/util';
  *     "format": "receipt-ingest",
  *     "version": 1,
  *     "receipts": [{
+ *       "id": "3f2a…",                   // stable: the scan's hash
  *       "date": "2026-11-11",            // YYYY-MM-DD
  *       "payee": "Nations Fresh Foods",
  *       "amount": -1595,                 // cents, negative for spending
@@ -21,31 +19,30 @@ import { integerToAmount } from '#shared/util';
  *     }]
  *   }
  *
- * Lines are added up per category: a receipt becomes one split line per
- * category, and line notes (the items) are not imported. A receipt with a
- * single category has a single line, which is imported as that category
- * rather than as a split. Categories are matched to the budget's categories
- * by name in the import dialog.
+ * Lines are added up per category, in the order the categories first appear;
+ * line notes (the items) are not kept.
  */
 export const RECEIPTS_FORMAT = 'receipt-ingest';
 
-export type ReceiptTransaction = {
-  /** In dollars, like the other parsers' output */
+export type ReceiptLine = {
+  /** A category name, matched to the budget's categories when linking */
+  category: string | null;
+  /** In cents */
   amount: number;
-  date: string;
-  payee_name: string;
-  imported_payee: string;
-  notes: string | null;
-  subtransactions: Array<{
-    /** In dollars */
-    amount: number;
-    /** A category name */
-    category: string | null;
-    notes: string | null;
-  }>;
 };
 
-export function receipts2json(contents: string): ReceiptTransaction[] {
+export type ParsedReceipt = {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  payee: string;
+  /** In cents, negative for spending */
+  amount: number;
+  notes: string | null;
+  lines: ReceiptLine[];
+};
+
+export function parseReceiptsFile(contents: string): ParsedReceipt[] {
   let data: unknown;
   try {
     data = JSON.parse(contents);
@@ -72,13 +69,18 @@ export function receipts2json(contents: string): ReceiptTransaction[] {
   );
 }
 
-function parseReceipt(receipt: unknown, index: number): ReceiptTransaction {
+function parseReceipt(receipt: unknown, index: number): ParsedReceipt {
   const where = `Receipt ${index + 1}`;
   if (!isRecord(receipt)) {
     throw new Error(`${where} is not an object.`);
   }
 
-  const { date, payee, amount, notes, lines } = receipt;
+  const { id, date, payee, amount, notes, lines } = receipt;
+  if (typeof id !== 'string' || id.trim() === '') {
+    throw new Error(
+      `${where} has no id (export the file again with a current receipt-ingest).`,
+    );
+  }
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error(`${where} has no date in YYYY-MM-DD format.`);
   }
@@ -108,22 +110,25 @@ function parseReceipt(receipt: unknown, index: number): ReceiptTransaction {
   const total = [...byCategory.values()].reduce((sum, cents) => sum + cents, 0);
   if (total !== amount) {
     throw new Error(
-      `${label}: the lines add up to ${integerToAmount(total)}, not ${integerToAmount(amount)}.`,
+      `${label}: the lines add up to ${formatCents(total)}, not ${formatCents(amount)}.`,
     );
   }
 
   return {
-    amount: integerToAmount(amount),
+    id: id.trim(),
     date,
-    payee_name: payee.trim(),
-    imported_payee: payee.trim(),
+    payee: payee.trim(),
+    amount,
     notes: optionalString(notes),
-    subtransactions: [...byCategory].map(([category, cents]) => ({
-      amount: integerToAmount(cents),
+    lines: [...byCategory].map(([category, cents]) => ({
       category,
-      notes: null,
+      amount: cents,
     })),
   };
+}
+
+function formatCents(cents: number) {
+  return (cents / 100).toFixed(2);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

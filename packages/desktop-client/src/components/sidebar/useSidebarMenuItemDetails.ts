@@ -10,7 +10,7 @@ import {
   SvgUserGroup,
   SvgWallet,
 } from '@actual-app/components/icons/v1';
-import { SvgCalendar3 } from '@actual-app/components/icons/v2';
+import { SvgCalendar3, SvgNotesPaper } from '@actual-app/components/icons/v2';
 
 import type { SidebarMenuItemId } from './sidebarMenu';
 
@@ -31,6 +31,7 @@ export function useSidebarMenuItemDetails(): Record<
     budget: { title: t('Budget'), Icon: SvgWallet },
     reports: { title: t('Reports'), Icon: SvgReports },
     duplicates: { title: t('Duplicates'), Icon: SvgDuplicate },
+    receipts: { title: t('Receipts'), Icon: SvgNotesPaper },
     schedules: { title: t('Schedules'), Icon: SvgCalendar3 },
     payees: { title: t('Payees'), Icon: SvgUserGroup },
     tags: { title: t('Tags'), Icon: SvgTag },

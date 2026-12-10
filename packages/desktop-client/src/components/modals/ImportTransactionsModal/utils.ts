@@ -1,8 +1,5 @@
 import { format as formatDate_ } from '@actual-app/core/shared/months';
-import {
-  amountToInteger,
-  looselyParseAmount,
-} from '@actual-app/core/shared/util';
+import { looselyParseAmount } from '@actual-app/core/shared/util';
 import * as d from 'date-fns';
 
 export type DateFormat =
@@ -140,15 +137,7 @@ export type ImportTransaction = {
   notes?: string;
   category?: string;
   date?: string;
-  /** Split lines from a receipts file: amounts in dollars, category names */
-  subtransactions?: ImportSubtransaction[];
-} & Record<string, string | number | boolean | ImportSubtransaction[]>;
-
-export type ImportSubtransaction = {
-  amount: number;
-  category: string | null;
-  notes: string | null;
-};
+} & Record<string, string | number | boolean>;
 
 type ImportCategory = {
   id: string;
@@ -164,23 +153,6 @@ export function parseCategoryFields(
       category.id !== trans.category && category.name === trans.category,
   );
   return match?.id ?? null;
-}
-
-/**
- * Split lines ready to import: amounts in integer cents, category names
- * resolved to ids (null when no category has that name).
- */
-export function parseSubtransactions(
-  trans: Pick<ImportTransaction, 'subtransactions'>,
-  categories: ImportCategory[],
-) {
-  return trans.subtransactions?.map(sub => ({
-    amount: amountToInteger(sub.amount),
-    category: sub.category
-      ? parseCategoryFields({ category: sub.category }, categories)
-      : null,
-    notes: sub.notes,
-  }));
 }
 
 export type FieldMapping = {

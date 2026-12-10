@@ -13,6 +13,7 @@ describe('parseSidebarMenuItems', () => {
       { id: 'budget', hidden: false },
       { id: 'reports', hidden: false },
       { id: 'duplicates', hidden: false },
+      { id: 'receipts', hidden: false },
       { id: 'schedules', hidden: false },
       { id: 'payees', hidden: true },
       { id: 'tags', hidden: true },
@@ -33,6 +34,7 @@ describe('parseSidebarMenuItems', () => {
       { id: 'budget', hidden: false },
       { id: 'reports', hidden: false },
       { id: 'duplicates', hidden: true },
+      { id: 'receipts', hidden: false },
       { id: 'schedules', hidden: true },
       { id: 'tags', hidden: true },
       { id: 'rules', hidden: false },
@@ -55,7 +57,7 @@ describe('parseSidebarMenuItems', () => {
     expect(items.filter(item => item.id === 'reports')).toEqual([
       { id: 'reports', hidden: false },
     ]);
-    expect(items).toHaveLength(8);
+    expect(items).toHaveLength(9);
   });
 
   it('inserts missing pages at their default position', () => {
@@ -69,6 +71,7 @@ describe('parseSidebarMenuItems', () => {
     expect(items.map(item => item.id)).toEqual([
       'reports',
       'duplicates',
+      'receipts',
       'schedules',
       'budget',
       'payees',

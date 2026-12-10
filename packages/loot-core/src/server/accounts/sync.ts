@@ -57,39 +57,6 @@ function makeSplitTransaction(trans, subtransactions) {
   return [parent, ...sub];
 }
 
-/**
- * Adds imported notes (a receipt's `#receipt` tag) after a transaction's own
- * notes, unless they are there already.
- */
-function appendNotes(existing: string | null, imported: string | null) {
-  if (!imported) {
-    return existing || null;
-  }
-  if (!existing) {
-    return imported;
-  }
-  return existing.includes(imported) ? existing : `${existing} ${imported}`;
-}
-
-/**
- * Whether imported split lines (a receipt) can be applied to a matched
- * transaction: it is not split already, not part of a split, and the lines
- * add up to it.
- */
-function canApplyReceipt(
-  match: Pick<db.DbViewTransaction, 'is_parent' | 'parent_id' | 'amount'>,
-  subtransactions: Array<{ amount: number }> | null,
-) {
-  if (!subtransactions || subtransactions.length === 0) {
-    return false;
-  }
-  if (match.is_parent || match.parent_id) {
-    return false;
-  }
-  const total = subtransactions.reduce((sum, sub) => sum + sub.amount, 0);
-  return total === match.amount;
-}
-
 function getAccountBalance(account) {
   // Debt account types need their balance reversed
   switch (account.type) {
@@ -710,12 +677,7 @@ export async function reconcileTransactions(
   });
 
   // Finally, generate & commit the changes
-  for (const {
-    trans,
-    subtransactions,
-    fileSubtransactions,
-    match,
-  } of transactionsStep3) {
+  for (const { trans, subtransactions, match } of transactionsStep3) {
     // A skipped transaction still takes part in the matching above, so the
     // other transactions match the same way as in the import preview. It is
     // not imported or merged.
@@ -736,69 +698,6 @@ export async function reconcileTransactions(
         cleared: match.cleared === 1,
         date: db.fromDateRepr(match.date),
       };
-
-      // An import with split lines (a receipt) that matches a plain
-      // transaction gives that transaction the receipt's categories: one
-      // line sets its category, several split it. The existing transaction
-      // keeps its bank data: imported id, imported payee, date.
-      if (canApplyReceipt(match, fileSubtransactions)) {
-        const parent = {
-          ...existing,
-          account: acctId,
-          payee: existing.payee || trans.payee || null,
-          notes: appendNotes(existing.notes, trans.notes),
-          cleared: existing.cleared || trans.cleared || false,
-        };
-
-        if (fileSubtransactions.length === 1) {
-          const updates = {
-            category: fileSubtransactions[0].category ?? null,
-            payee: parent.payee,
-            notes: parent.notes,
-            cleared: parent.cleared,
-          };
-          // Importing the same receipt again changes nothing
-          if (!hasFieldsChanged(existing, updates, Object.keys(updates))) {
-            updatedPreview.push({ transaction: trans, ignored: true });
-            continue;
-          }
-          updated.push({ id: existing.id, ...updates });
-        } else {
-          const [, ...children] = makeSplitTransaction(
-            parent,
-            fileSubtransactions.map(sub => ({
-              ...sub,
-              category: sub.category ?? null,
-            })),
-          );
-          updated.push({
-            id: existing.id,
-            is_parent: true,
-            category: null,
-            payee: parent.payee,
-            notes: parent.notes,
-            cleared: parent.cleared,
-          });
-          added.push(...children);
-        }
-
-        if (!existingPayeeMap.has(existing.payee)) {
-          const payee = await db.getPayee(existing.payee);
-          existingPayeeMap.set(existing.payee, payee?.name);
-        }
-        existing.payee_name = existingPayeeMap.get(existing.payee);
-        existing.amount = integerToAmount(existing.amount);
-        updatedPreview.push({ transaction: trans, existing });
-        continue;
-      }
-
-      // A receipt matching a transaction that is split already (an earlier
-      // import of the same receipt) leaves it alone, so the update below
-      // doesn't replace its bank data with the receipt's.
-      if (fileSubtransactions && fileSubtransactions.length > 0) {
-        updatedPreview.push({ transaction: trans, ignored: true });
-        continue;
-      }
 
       // Update the transaction
       const updates = {
@@ -879,17 +778,7 @@ export async function reconcileTransactions(
         cleared: trans.cleared ?? defaultCleared,
       };
 
-      if (
-        !trans.subtransactions &&
-        fileSubtransactions &&
-        fileSubtransactions.length === 1
-      ) {
-        // A receipt with one category is not split
-        added.push({
-          ...finalTransaction,
-          category: fileSubtransactions[0].category ?? null,
-        });
-      } else if (subtransactions && subtransactions.length > 0) {
+      if (subtransactions && subtransactions.length > 0) {
         added.push(...makeSplitTransaction(finalTransaction, subtransactions));
       } else {
         added.push(finalTransaction);
@@ -1099,8 +988,6 @@ export async function matchTransactions(
       payee_name,
       trans,
       subtransactions: trans.subtransactions || subtransactions,
-      // the split lines from the imported file, before rules ran
-      fileSubtransactions: subtransactions,
       match,
       fuzzyDataset,
     });
