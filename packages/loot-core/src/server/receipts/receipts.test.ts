@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as db from '#server/db';
 import { loadMappings } from '#server/db/mappings';
 
+import { app } from './app';
 import {
   addReceiptTransaction,
   ignoreReceipt,
@@ -35,7 +36,7 @@ type FileReceipt = {
   payee: string;
   amount: number;
   notes?: string;
-  lines: Array<{ amount: number; category?: string }>;
+  lines: Array<{ amount: number; category?: string; notes?: string }>;
 };
 
 async function importFile(receipts: FileReceipt[]) {
@@ -371,5 +372,68 @@ describe('other actions', () => {
     expect((await listReceipts())[0].status).toBe('ignored');
     await restoreReceipt({ id: 'fortinos' });
     expect((await listReceipts())[0].status).toBe('waiting');
+  });
+});
+
+describe('the receipts app', () => {
+  test('returns problems with a file instead of failing', async () => {
+    await prepare();
+    const filepath = path.join(dir, 'old-export.json');
+    nodeFs.writeFileSync(
+      filepath,
+      JSON.stringify({
+        format: 'receipt-ingest',
+        version: 1,
+        receipts: [{ ...nations, id: undefined }],
+      }),
+    );
+    const response = await app.handlers['receipts-import']({ filepath });
+    expect(response.result).toBeNull();
+    expect(response.error).toMatch(/has no id/);
+
+    expect(
+      await app.handlers['receipts-link']({
+        id: 'missing',
+        transactionId: 'x',
+      }),
+    ).toEqual({ error: 'No such receipt.', result: null });
+  });
+});
+
+describe('items', () => {
+  test('are kept with their names, and re-importing names a linked receipt', async () => {
+    await prepare();
+    const bank = await addBankTransaction({
+      date: '2026-11-28',
+      amount: -9849,
+    });
+    // An older export, without item names
+    await importFile([fortinos]);
+    await linkReceipt({ id: 'fortinos', transactionId: bank });
+
+    const named: FileReceipt = {
+      ...fortinos,
+      lines: [
+        { amount: -4000, category: 'Food', notes: 'BREAD' },
+        { amount: -5849, category: 'Food', notes: 'CHEESE' },
+      ],
+    };
+    expect(await importFile([named])).toMatchObject({ updated: 1 });
+
+    const [receipt] = await listReceipts();
+    expect(receipt.status).toBe('linked');
+    expect(receipt.transaction_id).toBe(bank);
+    expect(receipt.items).toEqual([
+      { name: 'BREAD', category: 'Food', amount: -4000 },
+      { name: 'CHEESE', category: 'Food', amount: -5849 },
+    ]);
+    expect(receipt.lines).toEqual([{ category: 'Food', amount: -9849 }]);
+
+    // Different categories would change what linking applied: left alone
+    expect(
+      await importFile([
+        { ...named, lines: [{ amount: -9849, category: 'Toiletries' }] },
+      ]),
+    ).toMatchObject({ updated: 0, unchanged: 1 });
   });
 });

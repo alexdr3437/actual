@@ -31,7 +31,7 @@ export function ReceiptsPage() {
   const { data: accounts = [] } = useAccounts();
   const openAccounts = accounts.filter(account => !account.closed);
 
-  const [filter, setFilter] = useState<Filter>('waiting');
+  const [filter, setFilter] = useState<Filter>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [isConfirmingLinkAll, setIsConfirmingLinkAll] = useState(false);
 
@@ -40,10 +40,14 @@ export function ReceiptsPage() {
   }
 
   function notifyError(message: string, error: unknown) {
-    notify(
-      `${message} ${error instanceof Error ? error.message : String(error)}`,
-      'error',
-    );
+    // Errors from the server arrive as plain objects with a message
+    const detail =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'object' && error !== null && 'message' in error
+          ? String(error.message)
+          : JSON.stringify(error);
+    notify(`${message} ${detail}`, 'error');
   }
 
   const queryClient = useQueryClient();
@@ -95,13 +99,20 @@ export function ReceiptsPage() {
     }
     await run('import', async () => {
       try {
-        const { added, updated } = await send('receipts-import', {
+        const response = await send('receipts-import', {
           filepath: files[0],
         });
+        if (response.error !== null) {
+          notify(
+            `${t('Could not import the receipts.')} ${response.error}`,
+            'error',
+          );
+          return;
+        }
         notify(
           t('Receipts imported. New: {{added}}, updated: {{updated}}.', {
-            added,
-            updated,
+            added: response.result.added,
+            updated: response.result.updated,
           }),
         );
       } catch (error) {
@@ -113,10 +124,17 @@ export function ReceiptsPage() {
   async function onLinkAll() {
     await run('link-all', async () => {
       try {
-        const linked = await send('receipts-link-all');
+        const response = await send('receipts-link-all');
+        if (response.error !== null) {
+          notify(
+            `${t('Could not link the receipts.')} ${response.error}`,
+            'error',
+          );
+          return;
+        }
         notify(
           t('Receipts linked: {{count}}. Press Ctrl+Z to undo them all.', {
-            count: linked,
+            count: response.result,
           }),
         );
       } catch (error) {
@@ -128,11 +146,14 @@ export function ReceiptsPage() {
   async function onAction(
     receipt: ReceiptView,
     failure: string,
-    action: () => Promise<unknown>,
+    action: () => Promise<{ error: string | null }>,
   ) {
     await run(receipt.id, async () => {
       try {
-        await action();
+        const { error } = await action();
+        if (error !== null) {
+          notify(`${failure} ${error}`, 'error');
+        }
       } catch (error) {
         notifyError(failure, error);
       }
@@ -194,6 +215,7 @@ export function ReceiptsPage() {
               value={filter}
               onChange={setFilter}
               options={[
+                ['all', t('All ({{count}})', { count: all.length })],
                 [
                   'waiting',
                   t('Waiting ({{count}})', { count: counts.waiting }),
@@ -203,7 +225,6 @@ export function ReceiptsPage() {
                   'ignored',
                   t('Ignored ({{count}})', { count: counts.ignored }),
                 ],
-                ['all', t('All ({{count}})', { count: all.length })],
               ]}
             />
           </View>

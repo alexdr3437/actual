@@ -1,4 +1,4 @@
-import { parseReceiptsFile } from './parse';
+import { groupByCategory, parseReceiptsFile } from './parse';
 
 function file(receipts: unknown[], extra: object = {}) {
   return JSON.stringify({
@@ -22,7 +22,7 @@ const nations = {
 };
 
 describe('parseReceiptsFile', () => {
-  it('reads receipts with their lines in cents', () => {
+  it('reads receipts with their items in cents', () => {
     expect(parseReceiptsFile(file([nations]))).toEqual([
       {
         id: 'hash-1',
@@ -30,15 +30,15 @@ describe('parseReceiptsFile', () => {
         payee: 'Nations Fresh Foods',
         amount: -1595,
         notes: '#receipt',
-        lines: [
-          { category: 'Food', amount: -1050 },
-          { category: 'Toiletries', amount: -545 },
+        items: [
+          { name: 'BANANAS', category: 'Food', amount: -1050 },
+          { name: 'SOAP', category: 'Toiletries', amount: -545 },
         ],
       },
     ]);
   });
 
-  it('adds the lines up per category, in the order they first appear', () => {
+  it('adds the items up per category, in the order they first appear', () => {
     const [receipt] = parseReceiptsFile(
       file([
         {
@@ -53,7 +53,12 @@ describe('parseReceiptsFile', () => {
         },
       ]),
     );
-    expect(receipt.lines).toEqual([
+    expect(receipt.items[3]).toEqual({
+      name: null,
+      category: null,
+      amount: -400,
+    });
+    expect(groupByCategory(receipt.items)).toEqual([
       { category: 'Food', amount: -400 },
       { category: 'Toiletries', amount: -200 },
       { category: null, amount: -400 },

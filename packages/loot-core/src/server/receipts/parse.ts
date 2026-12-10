@@ -19,8 +19,8 @@
  *     }]
  *   }
  *
- * Lines are added up per category, in the order the categories first appear;
- * line notes (the items) are not kept.
+ * Each line is kept as an item, with its notes as the item's name. Linking
+ * uses the items added up per category (see groupByCategory).
  */
 export const RECEIPTS_FORMAT = 'receipt-ingest';
 
@@ -28,6 +28,15 @@ export type ReceiptLine = {
   /** A category name, matched to the budget's categories when linking */
   category: string | null;
   /** In cents */
+  amount: number;
+};
+
+/** One line of a receipt */
+export type ReceiptItem = {
+  /** What was bought, as printed on the receipt */
+  name: string | null;
+  category: string | null;
+  /** In cents, negative for spending */
   amount: number;
 };
 
@@ -39,7 +48,7 @@ export type ParsedReceipt = {
   /** In cents, negative for spending */
   amount: number;
   notes: string | null;
-  lines: ReceiptLine[];
+  items: ReceiptItem[];
 };
 
 export function parseReceiptsFile(contents: string): ParsedReceipt[] {
@@ -95,19 +104,20 @@ function parseReceipt(receipt: unknown, index: number): ParsedReceipt {
     throw new Error(`${label} has no lines.`);
   }
 
-  // Cents per category, in the order the categories first appear
-  const byCategory = new Map<string | null, number>();
-  lines.forEach((line: unknown, lineIndex: number) => {
+  const items = lines.map((line: unknown, lineIndex: number): ReceiptItem => {
     if (!isRecord(line) || !isCents(line.amount)) {
       throw new Error(
         `${label}, line ${lineIndex + 1} has no amount in whole cents.`,
       );
     }
-    const category = optionalString(line.category);
-    byCategory.set(category, (byCategory.get(category) ?? 0) + line.amount);
+    return {
+      name: optionalString(line.notes),
+      category: optionalString(line.category),
+      amount: line.amount,
+    };
   });
 
-  const total = [...byCategory.values()].reduce((sum, cents) => sum + cents, 0);
+  const total = items.reduce((sum, item) => sum + item.amount, 0);
   if (total !== amount) {
     throw new Error(
       `${label}: the lines add up to ${formatCents(total)}, not ${formatCents(amount)}.`,
@@ -120,11 +130,22 @@ function parseReceipt(receipt: unknown, index: number): ParsedReceipt {
     payee: payee.trim(),
     amount,
     notes: optionalString(notes),
-    lines: [...byCategory].map(([category, cents]) => ({
-      category,
-      amount: cents,
-    })),
+    items,
   };
+}
+
+/** Cents per category, in the order the categories first appear */
+export function groupByCategory(
+  items: ReadonlyArray<Pick<ReceiptItem, 'category' | 'amount'>>,
+): ReceiptLine[] {
+  const byCategory = new Map<string | null, number>();
+  for (const item of items) {
+    byCategory.set(
+      item.category,
+      (byCategory.get(item.category) ?? 0) + item.amount,
+    );
+  }
+  return [...byCategory].map(([category, amount]) => ({ category, amount }));
 }
 
 function formatCents(cents: number) {

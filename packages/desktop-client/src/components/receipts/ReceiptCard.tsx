@@ -3,6 +3,10 @@ import type { ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { Button } from '@actual-app/components/button';
+import {
+  SvgCheveronDown,
+  SvgCheveronRight,
+} from '@actual-app/components/icons/v1';
 import { Select } from '@actual-app/components/select';
 import { Text } from '@actual-app/components/text';
 import { theme } from '@actual-app/components/theme';
@@ -18,6 +22,8 @@ import type { AccountEntity } from '@actual-app/core/types/models';
 import { FinancialText } from '#components/FinancialText';
 import { useFormat } from '#hooks/useFormat';
 import { useNavigate } from '#hooks/useNavigate';
+
+import { ReceiptItems } from './ReceiptItems';
 
 type ReceiptCardProps = {
   receipt: ReceiptView;
@@ -46,12 +52,14 @@ export function ReceiptCard({
   const id = useId();
   const format = useFormat();
   const navigate = useNavigate();
+  const [isOpen, setIsOpen] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
 
   const isDeleted = receipt.status === 'linked' && !receipt.transaction;
   const canLink = receipt.status === 'waiting' || isDeleted;
   const unknown = new Set(receipt.unknown_categories);
+  const hasNames = receipt.items.some(item => item.name);
   const formatDate = (date: string) => monthUtils.format(date, dateFormat);
 
   let status: ReactNode;
@@ -101,43 +109,61 @@ export function ReceiptCard({
         overflow: 'hidden',
       }}
     >
-      <View
+      <Button
+        variant="bare"
+        aria-expanded={isOpen}
+        aria-label={t('{{payee}}, {{date}}: show the items', {
+          payee: receipt.payee,
+          date: formatDate(receipt.date),
+        })}
+        onPress={() => setIsOpen(open => !open)}
         style={{
           flexDirection: 'row',
           alignItems: 'center',
+          justifyContent: 'flex-start',
           flexWrap: 'wrap',
           gap: spacing.md,
           padding: spacing.md,
+          borderRadius: 0,
+          textAlign: 'left',
           backgroundColor: theme.tableHeaderBackground,
         }}
       >
+        {isOpen ? (
+          <SvgCheveronDown width={12} height={12} />
+        ) : (
+          <SvgCheveronRight width={12} height={12} />
+        )}
         <Text style={{ width: 90 }}>{formatDate(receipt.date)}</Text>
         <Text style={{ fontWeight: 600, minWidth: 160 }}>{receipt.payee}</Text>
-        <FinancialText style={{ fontWeight: 600 }}>
-          {format(receipt.amount, 'financial')}
+        <FinancialText style={{ fontWeight: 600, width: 80 }}>
+          {format(-receipt.amount, 'financial')}
         </FinancialText>
         <Text style={{ flex: 1, minWidth: 200, color: theme.pageTextSubdued }}>
+          {hasNames
+            ? t('{{count}} items', { count: receipt.items.length })
+            : null}
+          {hasNames && ' · '}
           {receipt.lines.map((line, index) => (
             <span key={index}>
-              {index > 0 && ' · '}
-              {line.category && unknown.has(line.category) ? (
-                <span
-                  style={{ color: theme.errorText }}
-                  title={t('No category is named {{name}}', {
-                    name: line.category,
-                  })}
-                >
-                  {line.category}?
-                </span>
-              ) : (
-                (line.category ?? t('Uncategorized'))
-              )}{' '}
-              <FinancialText>{format(-line.amount, 'financial')}</FinancialText>
+              {index > 0 && ', '}
+              <span
+                style={
+                  line.category && unknown.has(line.category)
+                    ? { color: theme.errorText }
+                    : undefined
+                }
+              >
+                {line.category ?? t('Uncategorized')}
+                {line.category && unknown.has(line.category) && '?'}
+              </span>
             </span>
           ))}
         </Text>
         {status}
-      </View>
+      </Button>
+
+      {isOpen && <ReceiptItems receipt={receipt} />}
 
       {receipt.status === 'linked' && receipt.transaction && (
         <View

@@ -8,14 +8,21 @@ import * as monthUtils from '#shared/months';
 import { makeChild, recalculateSplit } from '#shared/transactions';
 import type { TransactionEntity } from '#types/models';
 
-import { parseReceiptsFile } from './parse';
-import type { ParsedReceipt, ReceiptLine } from './parse';
+import { groupByCategory, parseReceiptsFile } from './parse';
+import type { ParsedReceipt, ReceiptItem, ReceiptLine } from './parse';
 
 /**
  * Receipts imported from receipt-ingest. Each waits for the transaction it
  * paid for; linking gives that transaction the receipt's categories (one
  * category sets it, several split it) and appends the receipt's notes.
  */
+
+/**
+ * A problem the user can do something about, such as a file that is not a
+ * receipts file. Handlers return its message instead of failing.
+ */
+export class ReceiptError extends Error {}
+
 export type ReceiptStatus = 'waiting' | 'linked' | 'ignored';
 
 export type ReceiptEntity = {
@@ -26,6 +33,9 @@ export type ReceiptEntity = {
   /** Cents, negative for spending */
   amount: number;
   notes: string | null;
+  /** What was bought, line by line */
+  items: ReceiptItem[];
+  /** The items added up per category: what linking applies */
   lines: ReceiptLine[];
   status: ReceiptStatus;
   transaction_id: string | null;
@@ -77,6 +87,8 @@ type DbReceipt = {
   payee: string;
   amount: number;
   notes: string | null;
+  /** The items, as JSON. Receipts imported before items were kept have
+   * one item per category, without a name */
   lines: string;
   status: ReceiptStatus;
   transaction_id: string | null;
@@ -95,7 +107,14 @@ export async function importReceipts({
 }: {
   filepath: string;
 }): Promise<ImportReceiptsResult> {
-  const receipts = parseReceiptsFile(await fs.readFile(filepath));
+  let receipts: ParsedReceipt[];
+  try {
+    receipts = parseReceiptsFile(await fs.readFile(filepath));
+  } catch (error) {
+    throw new ReceiptError(
+      error instanceof Error ? error.message : String(error),
+    );
+  }
   const result: ImportReceiptsResult = { added: 0, updated: 0, unchanged: 0 };
   const importedAt = new Date().toISOString();
 
@@ -106,7 +125,7 @@ export async function importReceipts({
         payee: receipt.payee,
         amount: receipt.amount,
         notes: receipt.notes,
-        lines: JSON.stringify(receipt.lines),
+        lines: JSON.stringify(receipt.items),
       };
       const existing = await db.first<DbReceipt>(
         'SELECT * FROM receipts WHERE id = ?',
@@ -131,6 +150,15 @@ export async function importReceipts({
         )
       ) {
         await db.update('receipts', { id: receipt.id, ...fields });
+        result.updated++;
+      } else if (
+        existing.lines !== fields.lines &&
+        sameCategories(parseItems(existing.lines), receipt.items)
+      ) {
+        // A linked or ignored receipt only takes new item details, such as
+        // the item names an older import left out: they change nothing that
+        // linking applied
+        await db.update('receipts', { id: receipt.id, lines: fields.lines });
         result.updated++;
       } else {
         result.unchanged++;
@@ -216,20 +244,22 @@ export async function linkReceipt({
     receipt.transaction_id &&
     (await db.getTransaction(receipt.transaction_id))
   ) {
-    throw new Error('This receipt is linked already.');
+    throw new ReceiptError('This receipt is linked already.');
   }
 
   const transaction = (await db.getTransaction(transactionId)) as
     | TransactionEntity
     | undefined;
   if (!transaction) {
-    throw new Error('The transaction no longer exists.');
+    throw new ReceiptError('The transaction no longer exists.');
   }
   if (transaction.is_parent || transaction.is_child) {
-    throw new Error('The transaction is split already.');
+    throw new ReceiptError('The transaction is split already.');
   }
   if (transaction.amount !== receipt.amount) {
-    throw new Error("The transaction's amount differs from the receipt's.");
+    throw new ReceiptError(
+      "The transaction's amount differs from the receipt's.",
+    );
   }
 
   await batchMessages(async () => {
@@ -268,7 +298,7 @@ export async function addReceiptTransaction({
 }): Promise<string> {
   const receipt = await loadReceipt(id);
   if (receipt.status === 'linked') {
-    throw new Error('This receipt is linked already.');
+    throw new ReceiptError('This receipt is linked already.');
   }
 
   const transactionId = uuidv4();
@@ -469,18 +499,35 @@ async function loadReceipt(id: string): Promise<ReceiptEntity> {
     [id],
   );
   if (!row) {
-    throw new Error('No such receipt.');
+    throw new ReceiptError('No such receipt.');
   }
   return fromDb(row);
 }
 
 function fromDb(row: DbReceipt): ReceiptEntity {
   const { tombstone: _tombstone, ...rest } = row;
+  const items = parseItems(row.lines);
   return {
     ...rest,
     date: db.fromDateRepr(row.date),
-    lines: JSON.parse(row.lines || '[]'),
+    items,
+    lines: groupByCategory(items),
   };
+}
+
+function parseItems(json: string | null): ReceiptItem[] {
+  const items: Array<Partial<ReceiptItem>> = JSON.parse(json || '[]');
+  return items.map(item => ({
+    name: item.name ?? null,
+    category: item.category ?? null,
+    amount: item.amount ?? 0,
+  }));
+}
+
+function sameCategories(a: ReceiptItem[], b: ReceiptItem[]) {
+  return (
+    JSON.stringify(groupByCategory(a)) === JSON.stringify(groupByCategory(b))
+  );
 }
 
 export type { ParsedReceipt };
