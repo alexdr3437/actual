@@ -1,9 +1,10 @@
 import { aqlQuery } from '#server/aql';
+import * as db from '#server/db';
 import { validForMerge } from '#shared/merge';
 import { q } from '#shared/query';
 import type { TransactionEntity } from '#types/models';
 
-import { determineKeepDrop } from './merge';
+import { determineKeepDrop, mergeTransactions } from './merge';
 
 export type FindDuplicatesOptions = {
   /** Largest number of days between two transactions that still pair them */
@@ -190,8 +191,156 @@ function connect(
 export async function findDuplicates(
   options: FindDuplicatesOptions,
 ): Promise<DuplicateGroup[]> {
+  return findDuplicateGroups(await loadTopLevelTransactions(), options);
+}
+
+function isEmpty(value: unknown): boolean {
+  return value == null || value === '';
+}
+
+function isCompatible(a: unknown, b: unknown): boolean {
+  return isEmpty(a) || isEmpty(b) || a === b;
+}
+
+/**
+ * Strict test for merging without review: same account, date, amount and
+ * payee, and merging `drop` into `keep` loses nothing. Splits, transfers and
+ * reconciled transactions that would be removed are never auto-merged.
+ */
+export function isSafeAutoMerge(
+  keep: TransactionEntity,
+  drop: TransactionEntity,
+): boolean {
+  const isPlain = (trans: TransactionEntity) =>
+    !trans.is_parent &&
+    !trans.is_child &&
+    !trans.transfer_id &&
+    !trans.starting_balance_flag &&
+    !trans.tombstone;
+
+  return (
+    keep.id !== drop.id &&
+    keep.account === drop.account &&
+    keep.amount === drop.amount &&
+    keep.date === drop.date &&
+    !isEmpty(keep.payee) &&
+    keep.payee === drop.payee &&
+    isPlain(keep) &&
+    isPlain(drop) &&
+    isCompatible(keep.category, drop.category) &&
+    isCompatible(keep.notes, drop.notes) &&
+    isCompatible(keep.schedule, drop.schedule) &&
+    (isEmpty(drop.imported_id) || drop.imported_id === keep.imported_id) &&
+    (isEmpty(drop.imported_payee) ||
+      drop.imported_payee === keep.imported_payee) &&
+    !drop.reconciled
+  );
+}
+
+export type AutoMergeStep = {
+  /** Passed to `transactions-merge` in this order */
+  ids: [TransactionEntity['id'], TransactionEntity['id']];
+};
+
+/**
+ * The merges {@link autoMergeDuplicates} would run, in order. Within each set
+ * of same account, amount, date and payee, the kept transaction is carried
+ * forward and each next one is merged in only if nothing would be lost
+ * against the fields merged so far, and no pair involved was dismissed.
+ */
+export function planAutoMerges(
+  transactions: TransactionEntity[],
+  dismissedKeys: string[],
+): AutoMergeStep[] {
+  const dismissed = new Set(dismissedKeys);
+  const buckets = new Map<string, TransactionEntity[]>();
+  for (const trans of transactions) {
+    if (isEmpty(trans.payee)) {
+      continue;
+    }
+    const key = [trans.account, trans.amount, trans.date, trans.payee].join(
+      ':',
+    );
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.push(trans);
+    } else {
+      buckets.set(key, [trans]);
+    }
+  }
+
+  const steps: AutoMergeStep[] = [];
+  for (const bucket of buckets.values()) {
+    if (bucket.length < 2) {
+      continue;
+    }
+    bucket.sort(compareByDate);
+    const [first, ...rest] = bucket;
+    let kept = first;
+    const merged = [first];
+    for (const next of rest) {
+      if (merged.some(m => dismissed.has(duplicatePairKey(m.id, next.id)))) {
+        continue;
+      }
+      const { keep, drop } = determineKeepDrop(kept, next);
+      if (!isSafeAutoMerge(keep, drop)) {
+        continue;
+      }
+      steps.push({ ids: [kept.id, next.id] });
+      // What mergeTransactions leaves on the kept row
+      kept = {
+        ...keep,
+        category: keep.category || drop.category,
+        notes: keep.notes || drop.notes,
+        cleared: keep.cleared || drop.cleared,
+        reconciled: keep.reconciled || drop.reconciled,
+        schedule: keep.schedule || drop.schedule,
+      };
+      merged.push(next);
+    }
+  }
+  return steps;
+}
+
+async function loadTopLevelTransactions(): Promise<TransactionEntity[]> {
   const { data } = await aqlQuery(
     q('transactions').options({ splits: 'none' }).select('*'),
   );
-  return findDuplicateGroups(data as TransactionEntity[], options);
+  return data as TransactionEntity[];
+}
+
+export async function countAutoMerges({
+  dismissed,
+}: {
+  dismissed: string[];
+}): Promise<number> {
+  return planAutoMerges(await loadTopLevelTransactions(), dismissed).length;
+}
+
+/** Runs every safe merge; registered as one undoable action */
+export async function autoMergeDuplicates({
+  dismissed,
+}: {
+  dismissed: string[];
+}): Promise<{ merged: number }> {
+  const steps = planAutoMerges(await loadTopLevelTransactions(), dismissed);
+  let merged = 0;
+  for (const { ids } of steps) {
+    // Check again against the stored rows before each merge
+    const [a, b] = await Promise.all(ids.map(id => db.getTransaction(id)));
+    if (!a || !b || !isSafeAutoMerge(...keepDropOf(a, b))) {
+      continue;
+    }
+    await mergeTransactions([{ id: a.id }, { id: b.id }]);
+    merged++;
+  }
+  return { merged };
+}
+
+function keepDropOf(
+  a: TransactionEntity,
+  b: TransactionEntity,
+): [TransactionEntity, TransactionEntity] {
+  const { keep, drop } = determineKeepDrop(a, b);
+  return [keep, drop];
 }

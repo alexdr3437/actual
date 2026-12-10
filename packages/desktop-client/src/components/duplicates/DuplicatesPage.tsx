@@ -59,6 +59,8 @@ export function DuplicatesPage() {
   const [groups, setGroups] = useState<DuplicateGroup[] | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [busyGroupId, setBusyGroupId] = useState<string | null>(null);
+  const [autoMergeCount, setAutoMergeCount] = useState(0);
+  const [isConfirmingAutoMerge, setIsConfirmingAutoMerge] = useState(false);
 
   const windowDays = Number(windowText);
   const isWindowValid =
@@ -83,12 +85,16 @@ export function DuplicatesPage() {
   async function search(options: SearchOptions, dismissedKeys: string[]) {
     setIsSearching(true);
     try {
-      setGroups(
-        await send('transactions-find-duplicates', {
+      const [found, count] = await Promise.all([
+        send('transactions-find-duplicates', {
           ...options,
           dismissed: dismissedKeys,
         }),
-      );
+        send('transactions-count-auto-merges', { dismissed: dismissedKeys }),
+      ]);
+      setGroups(found);
+      setAutoMergeCount(count);
+      setIsConfirmingAutoMerge(false);
     } catch (error) {
       notifyError(t('Could not search for duplicates.'), error);
     } finally {
@@ -133,6 +139,31 @@ export function DuplicatesPage() {
       }
     } catch (error) {
       notifyError(t('Could not merge these transactions.'), error);
+    } finally {
+      setBusyGroupId(null);
+    }
+    if (submitted) {
+      await search(submitted, dismissed);
+    }
+  }
+
+  async function onAutoMerge() {
+    setBusyGroupId('auto-merge');
+    try {
+      const { merged } = await send('transactions-auto-merge', { dismissed });
+      dispatch(
+        addNotification({
+          notification: {
+            type: 'message',
+            message: t(
+              'Exact duplicates merged: {{count}}. Press Ctrl+Z to undo them all.',
+              { count: merged },
+            ),
+          },
+        }),
+      );
+    } catch (error) {
+      notifyError(t('Could not merge the exact duplicates.'), error);
     } finally {
       setBusyGroupId(null);
     }
@@ -256,6 +287,65 @@ export function DuplicatesPage() {
             </Text>
           )}
         </form>
+
+        {submitted && autoMergeCount > 0 && (
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: spacing.md,
+              padding: spacing.md,
+              borderRadius: 6,
+              backgroundColor: theme.noticeBackgroundLight,
+              color: theme.noticeTextLight,
+            }}
+          >
+            <Text style={{ flex: 1, minWidth: 300 }}>
+              {isConfirmingAutoMerge ? (
+                <Trans count={autoMergeCount}>
+                  Merge all exact duplicates ({{ count: autoMergeCount }})? You
+                  can undo them all with Ctrl+Z.
+                </Trans>
+              ) : (
+                <Trans count={autoMergeCount}>
+                  Exact duplicates that can be merged automatically:{' '}
+                  {{ count: autoMergeCount }}. These have the same account,
+                  date, payee and amount, no conflicting category, notes,
+                  schedule or bank data, and the removed one is never
+                  reconciled.
+                </Trans>
+              )}
+            </Text>
+            {isConfirmingAutoMerge ? (
+              <>
+                <Button
+                  isDisabled={busyGroupId !== null}
+                  onPress={() => setIsConfirmingAutoMerge(false)}
+                >
+                  <Trans>Cancel</Trans>
+                </Button>
+                <Button
+                  variant="primary"
+                  isDisabled={busyGroupId !== null || isSearching}
+                  onPress={() => void onAutoMerge()}
+                >
+                  <Trans>Merge them</Trans>
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                isDisabled={busyGroupId !== null || isSearching}
+                onPress={() => setIsConfirmingAutoMerge(true)}
+              >
+                <Trans count={autoMergeCount}>
+                  Auto-merge {{ count: autoMergeCount }}
+                </Trans>
+              </Button>
+            )}
+          </View>
+        )}
 
         {groups === null ? (
           <Text style={{ color: theme.pageTextSubdued }}>

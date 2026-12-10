@@ -2,9 +2,12 @@ import * as db from '#server/db';
 import type { TransactionEntity } from '#types/models';
 
 import {
+  autoMergeDuplicates,
+  countAutoMerges,
   duplicatePairKey,
   findDuplicateGroups,
   findDuplicates,
+  planAutoMerges,
 } from './duplicates';
 import type { FindDuplicatesOptions } from './duplicates';
 import { mergeTransactions } from './merge';
@@ -171,5 +174,137 @@ describe('findDuplicates', () => {
 
     expect(keptId).toBe(group.keepId);
     expect(await findDuplicates(defaults)).toEqual([]);
+  });
+});
+
+describe('planAutoMerges', () => {
+  const p = { payee: 'payee1' };
+
+  function stepIds(
+    transactions: TransactionEntity[],
+    dismissed: string[] = [],
+  ) {
+    return planAutoMerges(transactions, dismissed).map(step => step.ids);
+  }
+
+  it('merges same date, payee and amount when nothing is lost', () => {
+    expect(
+      stepIds([
+        trans('a', '2026-01-01', { ...p, notes: 'lemonade stand' }),
+        trans('b', '2026-01-01', { ...p, category: 'cat' }),
+      ]),
+    ).toEqual([['a', 'b']]);
+  });
+
+  it('needs the same date and the same, non-empty payee', () => {
+    expect(
+      stepIds([
+        trans('a', '2026-01-01', p),
+        trans('b', '2026-01-02', p),
+        trans('c', '2026-01-01', { payee: 'payee2' }),
+        trans('d', '2026-01-03'),
+        trans('e', '2026-01-03'),
+      ]),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['notes', { notes: 'x' }, { notes: 'y' }],
+    ['category', { category: 'c1' }, { category: 'c2' }],
+    ['schedule', { schedule: 's1' }, { schedule: 's2' }],
+    ['bank id', { imported_id: 'bank-1' }, { imported_id: 'bank-2' }],
+    ['imported payee', { imported_payee: 'X' }, { imported_payee: 'Y' }],
+  ])('skips pairs with different %s', (_, a, b) => {
+    expect(
+      stepIds([
+        trans('a', '2026-01-01', { ...p, ...a }),
+        trans('b', '2026-01-01', { ...p, ...b }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('skips splits, transfers and removing a reconciled transaction', () => {
+    expect(
+      stepIds([
+        trans('a', '2026-01-01', p),
+        trans('b', '2026-01-01', { ...p, is_parent: true }),
+      ]),
+    ).toEqual([]);
+    expect(
+      stepIds([
+        trans('a', '2026-01-01', p),
+        trans('b', '2026-01-01', { ...p, transfer_id: 't' }),
+      ]),
+    ).toEqual([]);
+    // equal dates keep the second one, so `a` would be removed
+    expect(
+      stepIds([
+        trans('a', '2026-01-01', { ...p, reconciled: true }),
+        trans('b', '2026-01-01', p),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('skips dismissed pairs', () => {
+    const transactions = [
+      trans('a', '2026-01-01', p),
+      trans('b', '2026-01-01', p),
+    ];
+    expect(stepIds(transactions, [duplicatePairKey('a', 'b')])).toEqual([]);
+  });
+
+  it('checks each merge against the fields merged so far', () => {
+    // a+b would give notes "x"; c's "y" would then be lost
+    expect(
+      stepIds([
+        trans('a', '2026-01-01', { ...p, notes: 'x' }),
+        trans('b', '2026-01-01', p),
+        trans('c', '2026-01-01', { ...p, notes: 'y' }),
+      ]),
+    ).toEqual([['a', 'b']]);
+  });
+});
+
+describe('autoMergeDuplicates', () => {
+  beforeEach(global.emptyDatabase());
+  afterEach(global.emptyDatabase());
+
+  it('merges only the safe pairs and keeps their data', async () => {
+    await db.insertAccount({ id: 'one', name: 'one' });
+    await db.insertPayee({ id: 'payee1', name: 'Patreon' });
+    const base = { account: 'one', date: '2026-11-17', amount: -2427 };
+    await db.insertTransaction({
+      ...base,
+      payee: 'payee1',
+      notes: 'lemonade stand',
+    });
+    await db.insertTransaction({ ...base, payee: 'payee1' });
+    await db.insertTransaction({ ...base, payee: 'payee1', notes: 'other' });
+    await db.insertTransaction({
+      ...base,
+      amount: -100,
+      payee: 'payee1',
+      notes: 'a',
+    });
+    await db.insertTransaction({
+      ...base,
+      amount: -100,
+      payee: 'payee1',
+      notes: 'b',
+    });
+
+    expect(await countAutoMerges({ dismissed: [] })).toBe(1);
+    expect(await autoMergeDuplicates({ dismissed: [] })).toEqual({ merged: 1 });
+
+    const rows = await db.all<{ amount: number; notes: string | null }>(
+      'SELECT amount, notes FROM v_transactions ORDER BY amount, notes',
+    );
+    expect(rows).toEqual([
+      { amount: -2427, notes: 'lemonade stand' },
+      { amount: -2427, notes: 'other' },
+      { amount: -100, notes: 'a' },
+      { amount: -100, notes: 'b' },
+    ]);
+    expect(await countAutoMerges({ dismissed: [] })).toBe(0);
   });
 });
